@@ -1,0 +1,47 @@
+{
+  "name": "prestage",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "frontend",
+    "backend"
+  ],
+  "engines": {
+    "node": "22.24.0",
+    "npm": ">=10.9.9 <11"
+  },
+  "scripts": {
+    "dev": "node scripts/workspaces.mjs dev",
+    "build": "node scripts/workspaces.mjs build",
+    "typecheck": "node scripts/workspaces.mjs typecheck",
+    "test": "node scripts/workspaces.mjs prepare && vitest run",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:generate": "node scripts/workspaces.mjs db:generate",
+    "db:validate": "node scripts/workspaces.mjs db:validate",
+    "db:check": "node scripts/workspaces.mjs db:check",
+    "db:deploy": "node scripts/workspaces.mjs db:deploy",
+    "db:seed": "node scripts/workspaces.mjs db:seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "10.17.0",
+    "typescript-eslint": "^8.62.0",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "globals": "^16.5.0",
+    "prettier": "^3.7.4",
+    "typescript": "~5.9.3",
+    "vitest": "5.1.2",
+    "@types/node": "^22.19.1"
+  },
+  "overrides": {
+    "vite": "8.4.6",
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.0",
+      "effect": "3.22.1"
+    }
+  }
+}
