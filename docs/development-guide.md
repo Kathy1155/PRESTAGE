@@ -13,13 +13,25 @@ npm run dev
 
 若此電腦的全域 npm 顯示 `Class extends value undefined`，README 有不修改全域環境的本機 npm 指令。其他電腦不需要此替代方式。不要刪除 lockfile 來「修復」依賴；新增套件需 D 協調、根目錄安裝並更新 lockfile。
 
+以下 Git 命令僅供使用者自行操作；Codex 不代為切換或建立分支。需要切換分支、合併或處理版本衝突時，Codex 先說明原因並提供操作建議。
+
 ```powershell
-# D 建立 develop 後，組員再依團隊規則建立自己的功能分支
+# 由使用者 D 建立 develop 後，組員再自行建立自己的功能分支
 git switch develop
 git switch -c feature/motion-capture
 ```
 
 其他分支為 feature/stage-viewer、feature/ai-assistant、feature/choreography-engine。不要直接在 main 進行團隊功能開發。此骨架建立階段未自行切分支或 commit；現有變更需 D 檢閱後決定提交及 PR。功能 PR 先至 develop，測試整合後再到 main，提交與 PR 均為繁體中文。
+
+## 開發、驗收與版本控制流程
+
+提出需求 → Codex 開發 → 使用者驗收 → 問題修正 → 驗收通過 → 使用者自行提交及上傳。
+
+Codex 負責依需求開發、修改程式碼、建置、測試及除錯。每次完成後，以繁體中文回報修改內容、測試結果、未驗證部分及建議的驗收步驟。使用者自行開啟網頁進行實際功能驗收，有問題再交由 Codex 修正；自動測試通過不代表使用者已驗收。
+
+所有 Git 暫存、Commit、Push、分支建立、Pull Request、合併與遠端 Repository 變更均由使用者自行執行。Codex 不執行 `git add`、`git commit`、`git push`，不代替使用者提交、上傳或修改遠端；僅可提供繁體中文提交訊息與操作建議。未經使用者確認，不得將任何程式碼上傳至 GitHub，確認後仍由使用者自行操作。
+
+## 開發與驗證指令
 
 開始前閱讀 AGENTS.md 與 team-responsibilities.md。A／B 可以直接 import createMockMotion、createMockState；C 使用 AICommandSchema 和 CommandBatchSchema，不等待真實 Key；D 引擎不依賴 React、API 或資料庫。變更座標、格式或指令須一起改測試和 docs/data-schema.md。
 

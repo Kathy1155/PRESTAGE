@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "PRESTAGE：啟動整個系統並偵錯",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/dev-launcher.mjs",
+      "args": ["--open-browser"],
+      "cwd": "${workspaceFolder}",
+      "console": "internalConsole",
+      "autoAttachChildProcesses": true,
+      "killBehavior": "forceful",
+      "skipFiles": ["<node_internals>/**"]
+    }
+  ]
+}

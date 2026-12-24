@@ -7,8 +7,13 @@ if (!npmCli) throw new Error('請透過 npm run 啟動工作區指令。');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const children = new Set();
 function run(workspace, script) {
+  const childEnv = { ...process.env };
+  // Vite 與型別監看不需 Node 中斷點，避免 VS Code 自動附加卡住啟動。
+  // 僅移除這兩個子程序的偵錯繼承，保留後端與所有使用者環境設定。
+  if (workspace === 'frontend' || workspace === 'shared') delete childEnv.VSCODE_INSPECTOR_OPTIONS;
   const child = spawn(process.execPath, [npmCli, 'run', script, '-w', workspace], {
     cwd: root,
+    env: childEnv,
     stdio: 'inherit',
     windowsHide: true,
   });

@@ -31,6 +31,18 @@ node .local-tools/package/bin/npm-cli.js run build
 
 ## 現有功能
 
+### VS Code 一鍵啟動與偵錯
+
+在 VS Code 開啟專案根目錄，先安裝相依套件。停止先前啟動的開發服務，按 F5，選擇「PRESTAGE：啟動整個系統並偵錯」。啟動器優先使用既有的 .local-tools npm 副本，否則使用一般 npm；不需修改個人絕對路徑。啟動前會確認 5173、3001 未被占用，不會終止占用者。shared 監看、Express 與 Vite 會一同啟動，啟動器確認兩個 HTTP 服務連續三次就緒後，直接開啟 Google Chrome 並進入 http://127.0.0.1:5173，不依賴 VS Code 的輸出偵測。找不到 Chrome 時改用預設瀏覽器。
+
+後端 TypeScript 可設定中斷點，VS Code 會自動附加後端子程序；前端與 shared 監看不繼承 VS Code 自動附加資訊，避免 Vite 卡住，並保留熱更新。Chrome 的前端偵錯請使用瀏覽器開發者工具。Chrome 安裝位置由環境變數探索，不寫死個人路徑。預覽使用 .local-tools/chrome-preview 專用設定檔與動態本機偵錯連接埠，不使用個人 Chrome 設定檔；重新啟動優先重用同一個預覽分頁，熱更新不重複開頁。若回退至預設瀏覽器，60 秒內重啟會略過重複開頁；沒有跨瀏覽器通用的既有分頁重用保證，必要時可手動開啟網址。實際網頁功能由使用者自行驗收。
+
+停止時按 Shift+F5（或偵錯工具列的停止），VS Code 使用 forceful 結束本次開發程序樹，確保 Windows 不殘留服務；待連接埠釋放後可再次按 F5。Chrome 透過短暫 Node 橋接獨立啟動，停止服務時預覽可保留，下次 F5 會優先重用同一分頁。不要同時使用 F5、終端 npm run dev 與工作任務啟動多份服務。也可在「終端機 → 執行工作」選擇「PRESTAGE：啟動開發系統」，停止該工作或在終端按 Ctrl+C；此工作同樣提供啟動、熱更新與瀏覽器自動開啟；附加偵錯由 F5 設定提供。
+
+本次已實測 F5、Shift+F5、Chrome 開啟與分頁重用、後端中斷點及三個模組的熱更新。未安裝 Chrome 的預設瀏覽器回退情境尚未在此電腦實測。詳細範圍見 [啟動驗收紀錄](docs/launch-verification.md)。
+
+啟動不執行遷移或 Seed，也不修改 .env；保留各成員本機 DATA_MODE 設定。Windows 若需 build／typecheck，請先停止偵錯，避免 Prisma 原生引擎檔案鎖定。
+
 - 11 位合成舞者、不同身高、前 4／中 3／後 4 測試隊形。
 - 新建專案、舞者新增刪除、身高／位置／面向編輯、舞台與評審參數。
 - 自訂每排人數及間距，自動對稱排列；舞者越界或人數不符會整批拒絕。
@@ -108,6 +120,10 @@ npm run db:validate
 成員 A 負責 MediaPipe 單人骨架；B 負責 Three.js 舞台及動畫；C 負責 OpenAI 指令與語音；D 負責共用契約、引擎、API、資料庫與整合。完整交接見 [團隊分工](docs/team-responsibilities.md)。
 
 分支規範：`main` 穩定版本、`develop` 整合；A 使用 `feature/motion-capture`，B 使用 `feature/stage-viewer`，C 使用 `feature/ai-assistant`，D 使用 `feature/choreography-engine`。功能分支 PR 至 develop，整合測試通過再 PR 至 main。提交與 PR 使用繁體中文。重大契約、套件、架構與資料庫修改由 D 協調。本次未提交、推送、建立遠端分支或加入授權。
+
+固定流程：提出需求 → Codex 開發 → 使用者驗收 → 問題修正 → 驗收通過 → 使用者自行提交及上傳。Codex 負責開發、建置、測試及除錯，完成後以繁體中文回報修改、測試結果與建議驗收方式；使用者自行開啟網頁完成實際功能驗收。
+
+所有 Git 暫存、Commit、Push、分支建立、Pull Request、合併及遠端 Repository 變更均由使用者自行執行。Codex 不執行 `git add`、`git commit`、`git push`，也不代為修改遠端或上傳程式碼；可以建議繁體中文提交訊息。需要切換分支、合併或處理版本衝突時，Codex 先說明原因並提供操作建議。未經使用者確認不得上傳至 GitHub，確認後仍由使用者操作。完整規範見 [AGENTS.md](AGENTS.md)。
 
 開發資料庫已驗收完成，下一步為各模組以合成資料獨立開發，再整合單人影片 → 動作素材 → 11 人動畫 → AI 多輪修改 → 儲存重開的完整流程。2027/01/05 雛形、01/07 整合測試、01/08–09 展示文件、01/10 報名檢查。未完成：實際影片辨識、3D 動畫／視角、AI 文字解析、語音、正式認證、私人雲端儲存、歷史版本介面。
 

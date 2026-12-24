@@ -1,0 +1,15 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "PRESTAGE：啟動開發系統",
+      "type": "process",
+      "command": "node",
+      "args": ["${workspaceFolder}/scripts/dev-launcher.mjs", "--open-browser"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "runOptions": { "instanceLimit": 1 }
+    }
+  ]
+}
