@@ -84,10 +84,10 @@ describe('本機 API 與 Repository 合約', () => {
     expect((await request(app).post('/api/motions').send(motion)).status).toBe(409);
     expect((await request(app).get('/api/motions')).body.data).toHaveLength(2);
   });
-  it('未實作 AI 與語音回傳 501，不需要 API Key', async () => {
+  it('編舞缺少專案狀態回傳 400，語音仍回傳 501', async () => {
     expect(
       (await request(app).post('/api/choreography').send({ text: '前四中三後四' })).status,
-    ).toBe(501);
+    ).toBe(400);
     expect((await request(app).post('/api/transcribe').send({})).status).toBe(501);
   });
   it('拒絕跨站來源與過大請求，例外不洩漏連線資訊', async () => {

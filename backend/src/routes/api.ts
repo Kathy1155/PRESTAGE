@@ -100,6 +100,6 @@ export function createApi(deps: ApiDependencies) {
   router.get('/motions/:id', async (req, res) => {
     res.json(wrap(await deps.motions.get(ws, z.string().uuid().parse(req.params.id))));
   });
-  router.use(aiRouter, speechRouter);
+  router.use(aiRouter(deps.mode), speechRouter);
   return router;
 }

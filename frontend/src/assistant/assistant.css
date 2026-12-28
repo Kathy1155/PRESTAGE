@@ -1,0 +1,49 @@
+﻿.mock-chat,
+.chat-log {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.chat-log {
+  max-height: 160px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.chat-log > div,
+.chat-proposal,
+.mock-chat [role='alert'] {
+  background: var(--card);
+  padding: 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+}
+.chat-log .chat-user {
+  background: var(--surface-status);
+  margin-left: 16px;
+}
+.chat-proposal {
+  border-color: var(--brand);
+}
+.mock-chat [role='alert'] {
+  color: var(--text-error);
+  background: var(--surface-error);
+}
+.mock-chat .assistant-presets {
+  margin: 0;
+}
+.mock-chat button {
+  font-size: 11px;
+  min-height: 30px;
+}
+.mock-chat input {
+  width: 100%;
+  font-size: 12px;
+}
+.assistant-section summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 11px;
+  margin: 12px 0 6px;
+}
