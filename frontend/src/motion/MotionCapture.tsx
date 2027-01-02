@@ -21,6 +21,7 @@ import {
 } from './poseDetector';
 import type { SingleFramePoseResult } from './poseDetector';
 import type { NormalizedMotionResult } from './motionNormalizer';
+import { SkeletonPreview } from './SkeletonPreview';
 
 // 這個檔案主要是提供使用者可以上傳單人舞蹈影片，並進行動作辨識
 
@@ -1361,6 +1362,8 @@ export function MotionCapture({ onClipReady, onError }: MotionCaptureProps) {
                         提示：影片中有部分遮擋或移出鏡頭的畫面已自動略過，以維持動作平滑。
                       </small>
                     )}
+                    {/* 2D 骨架回放預覽器：直接讀取輸出的 MotionClip JSON 播放，讓使用者即時確認動作效果 */}
+                    <SkeletonPreview key={completedResult.clip.id} clip={completedResult.clip} />
                     <small>
                       現在可關閉視窗，在右側「舞者屬性 → 動作素材」將這段動作套用到舞台舞者身上。
                     </small>
