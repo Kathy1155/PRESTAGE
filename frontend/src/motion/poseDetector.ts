@@ -1,5 +1,11 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { Landmark, NormalizedLandmark } from '@mediapipe/tasks-vision';
+import {
+  buildNormalizedMotionClip,
+  getSmartSamplingFps,
+  MAX_MOTION_FRAMES,
+} from './motionNormalizer';
+import type { NormalizedMotionResult, RawSampledFrame } from './motionNormalizer';
 
 // MediaPipe 官方預訓練的單人姿態辨識模型（Full 版本）
 const POSE_MODEL_URL =
@@ -230,5 +236,194 @@ export function drawPoseOverlay2D(
     ctx.lineWidth = 1.2;
     ctx.strokeStyle = strokeColor;
     ctx.stroke();
+  }
+}
+
+// 整段裁切影片逐幀辨識的輸入設定
+export interface ExtractSegmentOptions {
+  videoUrl: string;
+  clipName: string;
+  referenceHeight: number;
+  startSec: number;
+  endSec: number;
+  signal?: AbortSignal;
+  onProgress?: (ratio: number) => void;
+}
+
+// 建立可被呼叫端辨識的中止錯誤，方便使用者按「取消辨識」時優雅結束而不跳錯誤橫幅
+export function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    throw new DOMException('使用者已取消動作辨識', 'AbortError');
+  }
+}
+
+// 等待隱藏用 <video> 載入到可讀取影格的狀態
+function waitForVideoReady(video: HTMLVideoElement, signal?: AbortSignal): Promise<void> {
+  if (video.readyState >= 2) return Promise.resolve();
+
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      video.removeEventListener('loadeddata', onReady);
+      video.removeEventListener('canplay', onReady);
+      video.removeEventListener('error', onError);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onReady = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('無法載入影片畫面，請重新選擇影片再試一次。'));
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('使用者已取消動作辨識', 'AbortError'));
+    };
+
+    video.addEventListener('loadeddata', onReady, { once: true });
+    video.addEventListener('canplay', onReady, { once: true });
+    video.addEventListener('error', onError, { once: true });
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// 將隱藏用 <video> 精準跳轉到指定秒數並等待該影格解碼完成
+function seekVideoTo(
+  video: HTMLVideoElement,
+  targetSec: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  throwIfAborted(signal);
+  const safeMax =
+    Number.isFinite(video.duration) && video.duration > 0 ? video.duration - 0.001 : 0;
+  const clamped = Math.min(Math.max(0, targetSec), Math.max(0, safeMax));
+
+  if (Math.abs(video.currentTime - clamped) < 0.001 && video.readyState >= 2) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve, reject) => {
+    // 加上逾時保護，避免少數瀏覽器在影片尾端未觸發 seeked 事件造成卡死
+    const timer = window.setTimeout(() => {
+      cleanup();
+      resolve();
+    }, 4000);
+
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      video.removeEventListener('seeked', onSeeked);
+      video.removeEventListener('error', onError);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onSeeked = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('讀取影片影格時發生錯誤，建議轉檔為標準 MP4 再試一次。'));
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('使用者已取消動作辨識', 'AbortError'));
+    };
+
+    video.addEventListener('seeked', onSeeked, { once: true });
+    video.addEventListener('error', onError, { once: true });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    video.currentTime = clamped;
+  });
+}
+
+// 依裁切起迄時間與目標 FPS 產生逐幀抽樣時間表（最多不超過 1800 幀）
+function buildSampleTimeline(startSec: number, endSec: number, fps: number): number[] {
+  const stepSec = 1 / fps;
+  const times: number[] = [];
+  for (let t = startSec; t <= endSec + 1e-6 && times.length < MAX_MOTION_FRAMES; t += stepSec) {
+    times.push(Math.min(endSec, t));
+  }
+  const last = times[times.length - 1];
+  if (last !== undefined && endSec - last > stepSec * 0.25 && times.length < MAX_MOTION_FRAMES) {
+    times.push(endSec);
+  }
+  return times;
+}
+
+// 逐幀抽樣整段裁切影片、執行 MediaPipe VIDEO 模式追蹤，並正規化為合法 MotionClip
+export async function extractMotionClipFromSegment(
+  options: ExtractSegmentOptions,
+): Promise<NormalizedMotionResult> {
+  throwIfAborted(options.signal);
+
+  const segmentDurationSec = Math.max(0.1, options.endSec - options.startSec);
+  const targetFps = getSmartSamplingFps(segmentDurationSec);
+  const sampleTimes = buildSampleTimeline(options.startSec, options.endSec, targetFps);
+
+  // 建立獨立的隱藏 <video> 專門逐幀跳轉抽樣，避免干擾畫面上使用者正在預覽的播放器
+  const extractVideo = document.createElement('video');
+  extractVideo.muted = true;
+  extractVideo.playsInline = true;
+  extractVideo.preload = 'auto';
+  extractVideo.src = options.videoUrl;
+  extractVideo.load();
+
+  let landmarker: PoseLandmarker | null = null;
+
+  try {
+    // 同時等待隱藏影片就緒與 MediaPipe VIDEO 模式模型初始化，縮短整體等待時間
+    const [, createdLandmarker] = await Promise.all([
+      waitForVideoReady(extractVideo, options.signal),
+      createPoseLandmarker('VIDEO'),
+    ]);
+    landmarker = createdLandmarker;
+    throwIfAborted(options.signal);
+
+    const rawFrames: RawSampledFrame[] = [];
+    let lastDetectorTimestampMs = 0;
+
+    for (let i = 0; i < sampleTimes.length; i += 1) {
+      throwIfAborted(options.signal);
+      const sampleSec = sampleTimes[i]!;
+      await seekVideoTo(extractVideo, sampleSec, options.signal);
+
+      const relativeMs = Math.round((sampleSec - options.startSec) * 1000);
+      // detectForVideo 要求時間戳記嚴格遞增且大於 0
+      const detectorTimestampMs = Math.max(lastDetectorTimestampMs + 1, relativeMs + 1);
+      lastDetectorTimestampMs = detectorTimestampMs;
+
+      const detected = landmarker.detectForVideo(extractVideo, detectorTimestampMs);
+      const world = detected.worldLandmarks[0];
+
+      rawFrames.push({
+        timeMs: relativeMs,
+        worldLandmarks: world && world.length === 33 ? world : null,
+      });
+
+      options.onProgress?.((i + 1) / sampleTimes.length);
+
+      // 每處理 2 幀讓出一次事件迴圈，讓進度條動畫與「取消辨識」按鈕保持流暢可點
+      if (i % 2 === 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+      }
+    }
+
+    throwIfAborted(options.signal);
+
+    return buildNormalizedMotionClip(rawFrames, {
+      name: options.clipName,
+      durationMs: Math.round(segmentDurationSec * 1000),
+      referenceHeight: options.referenceHeight,
+    });
+  } finally {
+    // 無論成功、失敗或使用者中途取消，都釋放 WASM 與影片資源避免記憶體外洩
+    landmarker?.close();
+    extractVideo.pause();
+    extractVideo.removeAttribute('src');
+    extractVideo.load();
   }
 }

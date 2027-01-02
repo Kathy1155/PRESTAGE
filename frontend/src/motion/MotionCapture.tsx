@@ -1,9 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent, PointerEvent } from 'react';
 import type { MotionClip } from '@prestage/shared';
-import { CheckCircle2, Flag, Pause, Play, Scan, Scissors, Upload, Video, X } from 'lucide-react';
-import { detectSingleFramePose, drawPoseOverlay2D } from './poseDetector';
+import {
+  CheckCircle2,
+  Download,
+  Flag,
+  Pause,
+  Play,
+  Scan,
+  Scissors,
+  Upload,
+  Video,
+  X,
+} from 'lucide-react';
+import {
+  detectSingleFramePose,
+  drawPoseOverlay2D,
+  extractMotionClipFromSegment,
+  isAbortError,
+} from './poseDetector';
 import type { SingleFramePoseResult } from './poseDetector';
+import type { NormalizedMotionResult } from './motionNormalizer';
 
 // 這個檔案主要是提供使用者可以上傳單人舞蹈影片，並進行動作辨識
 
@@ -74,7 +91,7 @@ function getSmartTargetFps(segmentDurationSec: number): number {
   return segmentDurationSec <= HIGH_FPS_THRESHOLD_SEC ? HIGH_FPS : LONG_CLIP_FPS;
 }
 
-export function MotionCapture({ onError }: MotionCaptureProps) {
+export function MotionCapture({ onClipReady, onError }: MotionCaptureProps) {
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
@@ -92,11 +109,17 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
   // MediaPipe 單影格 33 點偵測狀態與偵測結果（用來在影片上疊畫 2D 骨架驗證）
   const [isDetectingFrame, setIsDetectingFrame] = useState(false);
   const [singleFramePose, setSingleFramePose] = useState<SingleFramePoseResult | null>(null);
+  // 整段裁切影片逐幀辨識的執行中狀態、進度百分比（0～1）與完成後的 MotionClip 結果
+  const [isExtracting, setIsExtracting] = useState(false);
+  const [extractProgress, setExtractProgress] = useState(0);
+  const [completedResult, setCompletedResult] = useState<NormalizedMotionResult | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const videoUrlRef = useRef<string | null>(null);
+  // 供「取消辨識」按鈕或關閉視窗時安全中斷整段逐幀抽樣
+  const extractAbortRef = useRef<AbortController | null>(null);
   // 單一裁切時間軸的容器參考與拖曳暫存（支援左右把手裁切、中間平移，以及拖曳播放線控制影片進度）
   const trimTrackRef = useRef<HTMLDivElement>(null);
   const trimDragRef = useRef<{
@@ -117,6 +140,7 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
   // 元件卸載時釋放瀏覽器暫存的影片網址，避免佔用記憶體
   useEffect(() => {
     return () => {
+      extractAbortRef.current?.abort();
       if (videoUrlRef.current) {
         URL.revokeObjectURL(videoUrlRef.current);
       }
@@ -152,8 +176,10 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
 
   // 關閉視窗前先暫停影片播放，避免關掉 Modal 後背景還在繼續跑
   const handleClose = () => {
+    extractAbortRef.current?.abort();
     videoRef.current?.pause();
     setIsPreviewingSegment(false);
+    setIsExtracting(false);
     clearPoseOverlay();
     setOpen(false);
   };
@@ -511,21 +537,79 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
     }
   };
 
-  // 按下「確認匯入此段落」：鎖定本機裁切參數，準備串接下一步 MediaPipe Pose Landmarker
-  const handleConfirmImport = () => {
-    if (!file || !readyForImport) return;
+  // 按下「開始辨識並加入素材庫」：逐幀執行 MediaPipe 辨識、正規化與驗證，完成後透過 onClipReady 寫入動作素材庫
+  const handleConfirmImport = async () => {
+    if (!file || !videoUrl || !readyForImport || isExtracting) return;
     videoRef.current?.pause();
     setIsPreviewingSegment(false);
-    setConfirmedSegment({
-      fileName: file.name,
-      clipName: clipName.trim(),
-      referenceHeight: parsedHeight,
-      startSec: trimStartSec,
-      endSec: trimEndSec,
-      durationSec: selectedDurationSec,
-      targetFps,
-      estimatedFrames,
+    clearPoseOverlay();
+    setLocalError('');
+    setCompletedResult(null);
+
+    const controller = new AbortController();
+    extractAbortRef.current = controller;
+    setIsExtracting(true);
+    setExtractProgress(0);
+
+    try {
+      const normalized = await extractMotionClipFromSegment({
+        videoUrl,
+        clipName: clipName.trim(),
+        referenceHeight: parsedHeight,
+        startSec: trimStartSec,
+        endSec: trimEndSec,
+        signal: controller.signal,
+        onProgress: (ratio) => setExtractProgress(ratio),
+      });
+
+      // 將通過 MotionClipSchema 驗證的真實動作交給主系統 App.tsx，寫入動作素材庫並提供組員 B 3D 舞台使用
+      onClipReady(normalized.clip);
+      setCompletedResult(normalized);
+      setConfirmedSegment({
+        fileName: file.name,
+        clipName: normalized.clip.name,
+        referenceHeight: normalized.clip.referenceHeight,
+        startSec: trimStartSec,
+        endSec: trimEndSec,
+        durationSec: selectedDurationSec,
+        targetFps,
+        estimatedFrames,
+      });
+    } catch (error) {
+      if (isAbortError(error)) {
+        // 使用者主動取消辨識時不顯示紅字錯誤
+        return;
+      }
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : '動作辨識失敗，請確認網路連線正常與舞者全身入鏡後再試一次。';
+      reportError(message);
+    } finally {
+      if (extractAbortRef.current === controller) {
+        extractAbortRef.current = null;
+      }
+      setIsExtracting(false);
+    }
+  };
+
+  // 中途取消正在進行的整段影片辨識
+  const handleCancelExtraction = () => {
+    extractAbortRef.current?.abort();
+  };
+
+  // 匯出剛辨識完成的 MotionClip JSON 檔案（方便留存或直接交給組員測試）
+  const handleDownloadClipJson = () => {
+    if (!completedResult) return;
+    const blob = new Blob([JSON.stringify(completedResult.clip, null, 2)], {
+      type: 'application/json',
     });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${completedResult.clip.name}.motion.json`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -1178,8 +1262,56 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
                   </small>
                 )}
 
-                {/* 使用者按下「確認匯入此段落」後，顯示簡潔的非技術性確認摘要（尚未執行動作辨識） */}
-                {confirmedSegment && (
+                {/* 整段影片逐幀辨識進度條 */}
+                {isExtracting && (
+                  <div
+                    role="status"
+                    style={{
+                      background: 'var(--panel)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 6,
+                      padding: '10px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      fontSize: 12,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <strong>正在辨識舞蹈動作，請稍候…</strong>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {Math.round(extractProgress * 100)}%
+                      </span>
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        height: 8,
+                        borderRadius: 6,
+                        background: 'var(--surface-track)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${Math.round(extractProgress * 100)}%`,
+                          background: 'var(--accent)',
+                          transition: 'width 0.15s',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* 辨識完成並成功寫入動作素材庫後的確認卡與 JSON 下載入口 */}
+                {confirmedSegment && completedResult && !isExtracting && (
                   <div
                     role="status"
                     style={{
@@ -1191,34 +1323,71 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
                       fontSize: 12,
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: 4,
+                      gap: 6,
                     }}
                   >
-                    <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <CheckCircle2 size={14} />
-                      已選取匯入段落：「{confirmedSegment.clipName}」
-                    </strong>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <CheckCircle2 size={14} />
+                        已完成辨識並加入動作素材庫：「{confirmedSegment.clipName}」
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={handleDownloadClipJson}
+                        style={{ fontSize: 11, padding: '4px 8px', background: 'var(--card)' }}
+                      >
+                        <Download size={12} />
+                        匯出動作 JSON
+                      </button>
+                    </div>
                     <span>
                       段落時間：{formatSeconds(confirmedSegment.startSec)} ～{' '}
                       {formatSeconds(confirmedSegment.endSec)}（共{' '}
                       {confirmedSegment.durationSec.toFixed(1)} 秒） · 參考身高：
                       {confirmedSegment.referenceHeight.toFixed(2)} 公尺
                     </span>
-                    <small>動作辨識功能開發中，目前僅完成段落選取，尚未加入動作素材庫。</small>
+                    {completedResult.stats.skippedHipMissing +
+                      completedResult.stats.skippedProlongedOcclusion >
+                      0 && (
+                      <small>
+                        提示：影片中有部分遮擋或移出鏡頭的畫面已自動略過，以維持動作平滑。
+                      </small>
+                    )}
+                    <small>
+                      現在可關閉視窗，在右側「舞者屬性 → 動作素材」將這段動作套用到舞台舞者身上。
+                    </small>
                   </div>
                 )}
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-                  <button type="button" onClick={handleClose}>
-                    關閉
-                  </button>
+                  {isExtracting ? (
+                    <button type="button" onClick={handleCancelExtraction}>
+                      取消辨識
+                    </button>
+                  ) : (
+                    <button type="button" onClick={handleClose}>
+                      關閉
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="primary"
-                    disabled={!readyForImport}
-                    onClick={handleConfirmImport}
+                    disabled={!readyForImport || isExtracting}
+                    onClick={() => void handleConfirmImport()}
                   >
-                    {durationSec === null ? '載入影片資訊中…' : '確認匯入此段落'}
+                    {isExtracting
+                      ? `辨識中 ${Math.round(extractProgress * 100)}%…`
+                      : durationSec === null
+                        ? '載入影片資訊中…'
+                        : '開始辨識並加入素材庫'}
                   </button>
                 </div>
               </>
