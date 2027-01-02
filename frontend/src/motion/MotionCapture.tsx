@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent, PointerEvent } from 'react';
 import type { MotionClip } from '@prestage/shared';
-import { CheckCircle2, Flag, Pause, Play, Scissors, Upload, Video, X } from 'lucide-react';
+import { CheckCircle2, Flag, Pause, Play, Scan, Scissors, Upload, Video, X } from 'lucide-react';
+import { detectSingleFramePose, drawPoseOverlay2D } from './poseDetector';
+import type { SingleFramePoseResult } from './poseDetector';
 
 // 這個檔案主要是提供使用者可以上傳單人舞蹈影片，並進行動作辨識
 
@@ -40,6 +42,19 @@ const MAX_FRAMES = 1800; // 後端與 MotionClipSchema 允許的最大影格數
 const MIN_HEIGHT_M = 0.5; // 身高上下限
 const MAX_HEIGHT_M = 2.5;
 
+// 單影格 3D 座標檢視用的代表關節點清單（索引對應 MediaPipe 33 點編號）
+const KEY_LANDMARK_LABELS: ReadonlyArray<readonly [number, string]> = [
+  [0, '鼻子 (0)'],
+  [11, '左肩 (11)'],
+  [12, '右肩 (12)'],
+  [15, '左腕 (15)'],
+  [16, '右腕 (16)'],
+  [23, '左髖 (23)'],
+  [24, '右髖 (24)'],
+  [27, '左踝 (27)'],
+  [28, '右踝 (28)'],
+];
+
 // 將秒數四捨五入到小數點後一位（0.1 秒），避免浮點數誤差
 function roundToTenth(sec: number): number {
   return Math.round(sec * 10) / 10;
@@ -74,9 +89,13 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [isPreviewingSegment, setIsPreviewingSegment] = useState(false);
   const [confirmedSegment, setConfirmedSegment] = useState<PreparedVideoSegment | null>(null);
+  // MediaPipe 單影格 33 點偵測狀態與偵測結果（用來在影片上疊畫 2D 骨架驗證）
+  const [isDetectingFrame, setIsDetectingFrame] = useState(false);
+  const [singleFramePose, setSingleFramePose] = useState<SingleFramePoseResult | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const videoUrlRef = useRef<string | null>(null);
   // 單一裁切時間軸的容器參考與拖曳暫存（支援左右把手裁切、中間平移，以及拖曳播放線控制影片進度）
   const trimTrackRef = useRef<HTMLDivElement>(null);
@@ -104,6 +123,28 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
     };
   }, []);
 
+  // 當單影格偵測結果更新或視窗尺寸改變時，重新將 2D 骨架疊畫到影片上方的 <canvas>
+  useEffect(() => {
+    const drawCurrentOverlay = () => {
+      const canvas = overlayCanvasRef.current;
+      const video = videoRef.current;
+      if (!canvas || !video) return;
+      drawPoseOverlay2D(canvas, video, singleFramePose ? singleFramePose.landmarks : null);
+    };
+
+    drawCurrentOverlay();
+    window.addEventListener('resize', drawCurrentOverlay);
+    return () => window.removeEventListener('resize', drawCurrentOverlay);
+  }, [singleFramePose]);
+
+  // 清除目前影片上方的 2D 骨架疊圖（切換影片、拖曳或開始播放時呼叫，避免舊骨架殘留）
+  const clearPoseOverlay = () => {
+    setSingleFramePose(null);
+    if (overlayCanvasRef.current && videoRef.current) {
+      drawPoseOverlay2D(overlayCanvasRef.current, videoRef.current, null);
+    }
+  };
+
   const reportError = (message: string) => {
     setLocalError(message);
     onError(message);
@@ -113,6 +154,7 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
   const handleClose = () => {
     videoRef.current?.pause();
     setIsPreviewingSegment(false);
+    clearPoseOverlay();
     setOpen(false);
   };
 
@@ -135,6 +177,7 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
     setCurrentTimeSec(0);
     setIsPreviewingSegment(false);
     setConfirmedSegment(null);
+    clearPoseOverlay();
     // 預設以檔名（去掉副檔名）作為動作名稱
     setClipName(selected.name.replace(/\.[^.]+$/, '').slice(0, 100));
     replaceVideoUrl(URL.createObjectURL(selected));
@@ -153,6 +196,7 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
     setCurrentTimeSec(0);
     setIsPreviewingSegment(false);
     setConfirmedSegment(null);
+    clearPoseOverlay();
     setLocalError('');
   };
 
@@ -173,6 +217,7 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     stopSegmentPreview();
+    clearPoseOverlay();
     if (mode === 'playhead') {
       // 拖曳播放線時先暫停影片，避免播放進度與滑鼠拖曳互搶
       videoRef.current?.pause();
@@ -263,6 +308,7 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
     const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
     const targetSec = roundToTenth(ratio * durationSec);
     stopSegmentPreview();
+    clearPoseOverlay();
     if (videoRef.current) {
       videoRef.current.currentTime = targetSec;
     }
@@ -283,6 +329,7 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
     const minGap = Math.min(MIN_TRIM_DURATION_SEC, durationSec);
 
     stopSegmentPreview();
+    clearPoseOverlay();
 
     if (target === 'playhead') {
       const nextTime = roundToTenth(Math.min(Math.max(0, currentTimeSec + delta), durationSec));
@@ -433,6 +480,36 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
       : 0;
   const playheadPercent =
     durationSec && durationSec > 0 ? Math.min(100, (currentTimeSec / durationSec) * 100) : 0;
+
+  // 針對目前影片停留的畫面執行 MediaPipe 單影格 33 點偵測，並在影片上疊畫 2D 骨架驗證
+  const handleDetectCurrentFrame = async () => {
+    const video = videoRef.current;
+    if (!video || isDetectingFrame) return;
+
+    video.pause();
+    setIsPreviewingSegment(false);
+    setLocalError('');
+    setIsDetectingFrame(true);
+
+    try {
+      const result = await detectSingleFramePose(video);
+      if (!result) {
+        clearPoseOverlay();
+        setLocalError('目前畫面沒有偵測到完整舞者，請移動到舞者正面入鏡的畫面再試一次。');
+        return;
+      }
+      setSingleFramePose(result);
+    } catch (error) {
+      clearPoseOverlay();
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : '動作辨識模型載入失敗，請確認網路連線正常後再試一次。';
+      reportError(message);
+    } finally {
+      setIsDetectingFrame(false);
+    }
+  };
 
   // 按下「確認匯入此段落」：鎖定本機裁切參數，準備串接下一步 MediaPipe Pose Landmarker
   const handleConfirmImport = () => {
@@ -629,18 +706,33 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
                       alignItems: 'center',
                     }}
                   >
-                    <video
-                      ref={videoRef}
-                      src={videoUrl}
-                      controls
-                      playsInline
-                      muted
-                      onLoadedMetadata={(e) => handleVideoLoaded(e.currentTarget.duration)}
-                      onTimeUpdate={handleVideoTimeUpdate}
-                      onPause={() => setIsPreviewingSegment(false)}
-                      onEnded={() => setIsPreviewingSegment(false)}
-                      style={{ width: '100%', maxHeight: 300, display: 'block' }}
-                    />
+                    {/* 影片與 2D 骨架疊圖畫布共用的定位容器（畫布設 pointerEvents: none 不會擋住播放控制） */}
+                    <div style={{ position: 'relative', width: '100%' }}>
+                      <video
+                        ref={videoRef}
+                        src={videoUrl}
+                        controls
+                        playsInline
+                        muted
+                        onLoadedMetadata={(e) => handleVideoLoaded(e.currentTarget.duration)}
+                        onTimeUpdate={handleVideoTimeUpdate}
+                        onPlay={clearPoseOverlay}
+                        onPause={() => setIsPreviewingSegment(false)}
+                        onEnded={() => setIsPreviewingSegment(false)}
+                        style={{ width: '100%', maxHeight: 300, display: 'block' }}
+                      />
+                      <canvas
+                        ref={overlayCanvasRef}
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          width: '100%',
+                          height: '100%',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    </div>
                     {durationSec !== null && (
                       <div
                         style={{
@@ -937,7 +1029,95 @@ export function MotionCapture({ onError }: MotionCaptureProps) {
                         {isPreviewingSegment ? <Pause size={13} /> : <Play size={13} />}
                         {isPreviewingSegment ? '暫停試播' : '試播所選段落'}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDetectCurrentFrame()}
+                        disabled={isDetectingFrame}
+                      >
+                        <Scan size={13} />
+                        {isDetectingFrame ? '偵測中…' : '偵測目前畫面'}
+                      </button>
                     </div>
+
+                    {/* 單影格 33 點偵測完成後的狀態列與可展開 3D 座標確認表 */}
+                    {singleFramePose && (
+                      <div
+                        style={{
+                          background: 'var(--card)',
+                          border: '1px solid var(--border)',
+                          borderRadius: 6,
+                          padding: '8px 10px',
+                          fontSize: 11,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <span>
+                            ✓ 已偵測到舞者姿勢（{formatSeconds(singleFramePose.timeSec)}，33 點中有{' '}
+                            {singleFramePose.visibleCount} 點清晰可見
+                            {singleFramePose.hipValid ? '' : ' · 髖部可見度偏低'}）
+                          </span>
+                          <button
+                            type="button"
+                            onClick={clearPoseOverlay}
+                            style={{ fontSize: 10, padding: '3px 7px' }}
+                          >
+                            清除骨架
+                          </button>
+                        </div>
+
+                        <details>
+                          <summary className="muted" style={{ cursor: 'pointer' }}>
+                            展開查看 MediaPipe 3D 關節座標（確認用）
+                          </summary>
+                          <div
+                            style={{
+                              marginTop: 6,
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))',
+                              gap: 4,
+                              fontVariantNumeric: 'tabular-nums',
+                              fontSize: 10,
+                            }}
+                          >
+                            {KEY_LANDMARK_LABELS.map(([index, label]) => {
+                              const point = singleFramePose.worldLandmarks[index];
+                              if (!point) return null;
+                              return (
+                                <div
+                                  key={index}
+                                  style={{
+                                    padding: '4px 6px',
+                                    borderRadius: 4,
+                                    background: 'var(--background)',
+                                    border: '1px solid var(--border)',
+                                  }}
+                                >
+                                  <strong>{label}</strong>
+                                  <div className="muted">
+                                    x: {point.x.toFixed(2)} · y: {point.y.toFixed(2)} · z:{' '}
+                                    {point.z.toFixed(2)}
+                                  </div>
+                                  <div className="muted">
+                                    可見度：{(point.visibility * 100).toFixed(0)}%
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </details>
+                      </div>
+                    )}
 
                     {/* 只顯示對使用者有意義的段落長度檢查結果，不露出內部技術參數 */}
                     {!trimDurationValid && (
