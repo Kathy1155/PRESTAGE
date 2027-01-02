@@ -48,4 +48,4 @@ AICommandSchema 是以 type 辨別的聯合型別。支援 setFormation、addDan
 
 ## 匯入匯出與限制
 
-匯出包含完整 Project 與使用中的短 MotionClip。匯入須驗證 format、version、所有資料欄位、UUID 唯一性與素材完整性，並改用新 Project ID 及目前開發工作空間，避免匯入檔案覆寫舊專案。整份 JSON 上限 10 MiB；API 單次請求 3 MiB、單一素材 2 MiB、最多 30 秒／1800 影格。大型素材未支援，未來改用私人 StorageProvider。合成資料在 createMockState、createMockMotion，沒有真人或音樂檔案。
+匯出包含完整 Project 與使用中的短 MotionClip。匯入須驗證 format、version、所有資料欄位、UUID 唯一性與素材完整性，並改用新 Project ID 及目前開發工作空間，避免匯入檔案覆寫舊專案。整份 JSON 上限 10 MiB；API 單次請求 3 MiB、單一素材 2 MiB、最多 60 秒／1800 影格。大型素材未支援，未來改用私人 StorageProvider。合成資料在 createMockState、createMockMotion，沒有真人或音樂檔案。
