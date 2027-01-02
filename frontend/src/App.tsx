@@ -424,9 +424,21 @@ export default function App() {
               隊形預覽
             </span>
             <div className="view-tabs">
-              <button className="active">俯視 2D</button>
-              <button disabled title="成員 B 開發中">
-                3D 開發中
+              <button
+                type="button"
+                className={state.stage.view === 'top' ? 'active' : ''}
+                aria-pressed={state.stage.view === 'top'}
+                onClick={() => updateStage({ view: 'top' })}
+              >
+                俯視 2D
+              </button>
+              <button
+                type="button"
+                className={state.stage.view !== 'top' ? 'active' : ''}
+                aria-pressed={state.stage.view !== 'top'}
+                onClick={() => updateStage({ view: 'judge' })}
+              >
+                3D 舞台
               </button>
             </div>
             <span className="stage-dimensions">
@@ -435,7 +447,7 @@ export default function App() {
           </div>
           <div className="stage-canvas">
             <div className="canvas-caption">
-              <span>TOP VIEW</span>
+              <span>{state.stage.view === 'top' ? 'TOP VIEW' : '3D STAGE'}</span>
               <span>1 格 = 1 公尺</span>
             </div>
             <fieldset disabled={busy} className="stage-interaction">
